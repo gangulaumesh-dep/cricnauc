@@ -74,6 +74,9 @@ export function LiveAuctionRoom({ room, user, onlineCount, hammerOverlay, onSnap
   };
   const [poolData, setPoolData] = useState(null);
   const [poolTab, setPoolTab] = useState('pool');
+  const [poolSetFilter, setPoolSetFilter] = useState('ALL');
+  const [poolQuery, setPoolQuery] = useState('');
+  const [rtmRaiseLakhs, setRtmRaiseLakhs] = useState(0);
   const [soldFeed, setSoldFeed] = useState([]);
 
   // Smooth countdown timer synced against server timer_expires_at
@@ -136,7 +139,34 @@ export function LiveAuctionRoom({ room, user, onlineCount, hammerOverlay, onSnap
   const player = room.current_player;
   const role = player ? getRoleFromSet(player.auction_set) : 'BAT';
   const isPaused = room.status === 'PAUSED';
+  const isRtm = room.status === 'RTM' && Boolean(room.pending_rtm);
+  const pendingRtm = room.pending_rtm;
   const isLeading = myFranchise && room.current_bid_team === myFranchise.team_code;
+
+  // Keep RTM raise input initialized cleanly whenever COUNTER stage begins
+  useEffect(() => {
+    if (pendingRtm?.stage === 'COUNTER') {
+      const base = Number(pendingRtm.winning_bid || 0);
+      const step = base < 200 ? 20 : base < 500 ? 25 : 50;
+      setRtmRaiseLakhs(base + step);
+    }
+  }, [pendingRtm?.stage, pendingRtm?.player_id, pendingRtm?.winning_bid]);
+
+  const handleRtmAction = async (action, amount) => {
+    setBusy(true);
+    setError('');
+    try {
+      const snap = await api.respondRtm(room.room_code, action, amount);
+      onSnapshot(snap);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const prevOwnerTeam = player?.prev_team || null;
+  const prevOwnerRtmLeft = prevOwnerTeam ? Number(room.rtm_counts?.[prevOwnerTeam] || 0) : 0;
 
   const myEligibility = useMemo(() => {
     if (!myFranchise || !player) return { ok: false, reason: 'Spectator mode' };
@@ -221,12 +251,17 @@ export function LiveAuctionRoom({ room, user, onlineCount, hammerOverlay, onSnap
                 </span>
                 <span
                   className={`text-[10px] font-black px-2 py-0.5 rounded-full ${
-                    isPaused
+                    isRtm
+                      ? 'bg-purple-500/25 text-purple-300 border border-purple-500/50'
+                      : isPaused
                       ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
                       : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
                   }`}
                 >
-                  {isPaused ? 'PAUSED' : 'LIVE'}
+                  {isRtm ? 'RTM ACTIVE' : isPaused ? 'PAUSED' : 'LIVE'}
+                </span>
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-zinc-900 border border-zinc-700 text-zinc-300">
+                  S{room.season_no || 1}
                 </span>
               </div>
               <div className="text-[11px] text-zinc-500 flex flex-wrap items-center gap-x-2">
@@ -432,8 +467,13 @@ export function LiveAuctionRoom({ room, user, onlineCount, hammerOverlay, onSnap
                       <div className="text-xs font-black text-emerald-400 tabular-nums">
                         {formatMoney(f.remaining_purse)}
                       </div>
-                      <div className="text-[10px] text-zinc-500 tabular-nums">
-                        {f.squad_count}/{room.max_squad_size} • {f.overseas_count}/{room.max_overseas_squad} OS
+                      <div className="text-[10px] text-zinc-500 tabular-nums flex items-center justify-end gap-1">
+                        <span>{f.squad_count}/{room.max_squad_size} • {f.overseas_count}/{room.max_overseas_squad} OS</span>
+                        {Number(f.rtm_left) > 0 && (
+                          <span className="px-1 rounded bg-purple-500/20 text-purple-300 font-black text-[9px]">
+                            RTM:{f.rtm_left}
+                          </span>
+                        )}
                       </div>
                     </div>
                     {expanded ? (
@@ -504,6 +544,18 @@ export function LiveAuctionRoom({ room, user, onlineCount, hammerOverlay, onSnap
                     >
                       {player.nationality_type === 'OVERSEAS' ? `✈ ${player.country}` : 'India'}
                     </span>
+                    {prevOwnerTeam && (
+                      <span
+                        className={`px-2.5 py-1 rounded-full text-[10px] font-bold border ${
+                          prevOwnerRtmLeft > 0
+                            ? 'bg-purple-500/20 border-purple-500/45 text-purple-300'
+                            : 'bg-zinc-800 border-zinc-700 text-zinc-400'
+                        }`}
+                      >
+                        Prev: {prevOwnerTeam}
+                        {prevOwnerRtmLeft > 0 ? ` • RTM (${prevOwnerRtmLeft})` : ''}
+                      </span>
+                    )}
                     {isPaused && !hammerOverlay && (
                       <span className="px-2.5 py-1 rounded-full bg-amber-500/20 border border-amber-500/40 text-amber-300 text-[10px] font-bold">
                         Timer Frozen by Host
@@ -1005,12 +1057,185 @@ export function LiveAuctionRoom({ room, user, onlineCount, hammerOverlay, onSnap
         </div>
       )}
 
-      {/* Pool / Sold / Unsold Modal */}
+      {/* Live Real-IPL RTM Decision Overlay */}
+      {isRtm && pendingRtm && (() => {
+        const rtmTeam = room.franchises.find((f) => f.team_code === pendingRtm.rtm_team);
+        const winTeam = room.franchises.find((f) => f.team_code === pendingRtm.winning_team);
+        const canDecideRtm = isHost || myFranchise?.team_code === pendingRtm.rtm_team;
+        const canCounter = isHost || myFranchise?.team_code === pendingRtm.winning_team;
+        const minRaise = Number(pendingRtm.winning_bid || 0) + (Number(pendingRtm.winning_bid || 0) < 200 ? 20 : Number(pendingRtm.winning_bid || 0) < 500 ? 25 : 50);
+        const maxWinPurse = Number(winTeam?.remaining_purse || 99999);
+        const canRtmMatchFinal = Number(rtmTeam?.remaining_purse || 0) >= Number(pendingRtm.final_bid || pendingRtm.winning_bid || 0);
+
+        return (
+          <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="bg-zinc-900 border-2 border-purple-500/60 rounded-3xl max-w-lg w-full p-6 space-y-5 shadow-2xl animate-slide-up">
+              <div className="flex items-center justify-between gap-2">
+                <span className="px-3 py-1 rounded-full bg-purple-500/25 border border-purple-400/50 text-purple-300 text-[11px] font-black tracking-wider uppercase">
+                  Right-To-Match (RTM) • {pendingRtm.stage.replace('_', ' ')}
+                </span>
+                <span className="text-xs font-bold text-zinc-400">
+                  RTM Left: <strong className="text-purple-300">{rtmTeam?.rtm_left || 0}</strong>
+                </span>
+              </div>
+
+              <div className="text-center space-y-1">
+                <div className="text-2xl font-black text-white">{pendingRtm.player_name}</div>
+                <div className="text-xs text-zinc-400">
+                  Real IPL RTM Rule: Winning team gets 1 final raise chance!
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 bg-zinc-950 border border-zinc-800 rounded-2xl p-4">
+                <div className="text-center space-y-1">
+                  <div className="text-[10px] font-bold uppercase text-zinc-500">Winning Bid</div>
+                  <div className="flex items-center justify-center gap-1.5">
+                    <TeamBadge code={pendingRtm.winning_team} size="sm" />
+                    <span className="font-black text-white text-sm">{pendingRtm.winning_team}</span>
+                  </div>
+                  <div className="text-lg font-black text-emerald-400 tabular-nums">
+                    {formatMoney(pendingRtm.stage === 'FINAL_MATCH' ? pendingRtm.final_bid : pendingRtm.winning_bid)}
+                  </div>
+                </div>
+                <div className="text-center space-y-1 border-l border-zinc-800">
+                  <div className="text-[10px] font-bold uppercase text-purple-400">Previous Owner</div>
+                  <div className="flex items-center justify-center gap-1.5">
+                    <TeamBadge code={pendingRtm.rtm_team} size="sm" />
+                    <span className="font-black text-white text-sm">{pendingRtm.rtm_team}</span>
+                  </div>
+                  <div className="text-xs text-zinc-400 tabular-nums">
+                    Purse: {formatMoney(rtmTeam?.remaining_purse || 0)}
+                  </div>
+                </div>
+              </div>
+
+              {pendingRtm.stage === 'DECIDE' && (
+                canDecideRtm ? (
+                  <div className="space-y-2.5">
+                    <p className="text-xs text-center text-zinc-300">
+                      <strong className="text-purple-300">{pendingRtm.rtm_team}</strong>: Use RTM card to match{' '}
+                      <strong className="text-emerald-400">{formatMoney(pendingRtm.winning_bid)}</strong>?
+                    </p>
+                    <div className="grid grid-cols-2 gap-3">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => handleRtmAction('DECLINE')}
+                        className="py-3 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs font-black cursor-pointer"
+                      >
+                        Decline RTM
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => handleRtmAction('USE')}
+                        className="py-3 rounded-xl bg-purple-500 hover:bg-purple-400 text-white text-xs font-black cursor-pointer shadow-lg shadow-purple-500/25"
+                      >
+                        Use RTM Card!
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="text-center text-xs text-purple-300 py-2 font-semibold">
+                    Waiting for {pendingRtm.rtm_team} to decide on RTM...
+                  </div>
+                )
+              )}
+
+              {pendingRtm.stage === 'COUNTER' && (
+                canCounter ? (
+                  <div className="space-y-3">
+                    <p className="text-xs text-center text-zinc-300">
+                      {pendingRtm.rtm_team} used RTM! <strong className="text-emerald-300">{pendingRtm.winning_team}</strong> gets <strong>ONE final raise</strong>:
+                    </p>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="number"
+                        step={25}
+                        min={minRaise}
+                        max={Math.max(minRaise, maxWinPurse)}
+                        value={rtmRaiseLakhs}
+                        onChange={(e) => setRtmRaiseLakhs(Number(e.target.value))}
+                        className="flex-1 px-3.5 py-2.5 rounded-xl bg-zinc-950 border border-zinc-700 text-white font-bold text-sm tabular-nums"
+                      />
+                      <span className="text-xs font-black text-emerald-400 whitespace-nowrap w-24 text-right tabular-nums">
+                        {formatMoney(rtmRaiseLakhs)}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-3">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => handleRtmAction('SKIP')}
+                        className="py-3 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs font-black cursor-pointer"
+                      >
+                        Skip Raise (Give to {pendingRtm.rtm_team})
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy || rtmRaiseLakhs < minRaise || rtmRaiseLakhs > maxWinPurse}
+                        onClick={() => handleRtmAction('RAISE', rtmRaiseLakhs)}
+                        className="py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:bg-zinc-700 text-zinc-950 text-xs font-black cursor-pointer"
+                      >
+                        Final Raise to {formatMoney(rtmRaiseLakhs)}
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="text-center text-xs text-emerald-300 py-2 font-semibold">
+                    Waiting for {pendingRtm.winning_team} final raise decision...
+                  </div>
+                )
+              )}
+
+              {pendingRtm.stage === 'FINAL_MATCH' && (
+                canDecideRtm ? (
+                  <div className="space-y-2.5">
+                    <p className="text-xs text-center text-zinc-300">
+                      {pendingRtm.winning_team} raised to{' '}
+                      <strong className="text-emerald-400">{formatMoney(pendingRtm.final_bid)}</strong>! Match it to steal {pendingRtm.player_name}?
+                    </p>
+                    <div className="grid grid-cols-2 gap-3">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => handleRtmAction('PASS')}
+                        className="py-3 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs font-black cursor-pointer"
+                      >
+                        Pass (Sell to {pendingRtm.winning_team})
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy || !canRtmMatchFinal}
+                        onClick={() => handleRtmAction('MATCH')}
+                        className="py-3 rounded-xl bg-purple-500 hover:bg-purple-400 disabled:bg-zinc-700 text-white text-xs font-black cursor-pointer"
+                      >
+                        {canRtmMatchFinal ? `Match ${formatMoney(pendingRtm.final_bid)}!` : 'Insufficient Purse'}
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="text-center text-xs text-purple-300 py-2 font-semibold">
+                    Waiting for {pendingRtm.rtm_team} to match or pass {formatMoney(pendingRtm.final_bid)}...
+                  </div>
+                )
+              )}
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Pool / Sold / Unsold Modal — Divided Cleanly By Set! */}
       {showPoolModal && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-zinc-900 border border-zinc-700 rounded-2xl max-w-3xl w-full max-h-[82vh] flex flex-col overflow-hidden shadow-2xl">
-            <div className="px-5 py-4 border-b border-zinc-800 flex items-center justify-between">
-              <h2 className="text-base font-black text-white">Auction Roster &amp; Pool</h2>
+          <div className="bg-zinc-900 border border-zinc-700 rounded-2xl max-w-4xl w-full max-h-[85vh] flex flex-col overflow-hidden shadow-2xl">
+            <div className="px-5 py-3.5 border-b border-zinc-800 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-black text-white">Auction Pool by Sets</h2>
+                <div className="text-[11px] text-zinc-400">
+                  Compact 10–20 player sets • Random shuffled order inside each set
+                </div>
+              </div>
               <button
                 onClick={() => setShowPoolModal(false)}
                 className="p-1.5 rounded-lg bg-zinc-800 text-zinc-400 hover:text-white cursor-pointer"
@@ -1018,60 +1243,151 @@ export function LiveAuctionRoom({ room, user, onlineCount, hammerOverlay, onSnap
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="px-5 pt-3 flex gap-2 border-b border-zinc-800">
-              {['pool', 'sold', 'unsold'].map((t) => (
-                <button
-                  key={t}
-                  onClick={() => setPoolTab(t)}
-                  className={`px-3 py-2 text-xs font-bold capitalize border-b-2 transition cursor-pointer ${
-                    poolTab === t
-                      ? 'border-emerald-500 text-emerald-400'
-                      : 'border-transparent text-zinc-400 hover:text-white'
-                  }`}
-                >
-                  {t}
-                </button>
-              ))}
+
+            {/* Status Tabs + Search */}
+            <div className="px-5 pt-2.5 pb-2.5 flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 bg-zinc-950/40">
+              <div className="flex gap-1.5">
+                {[
+                  { id: 'pool', label: `All (${poolData?.length || 0})` },
+                  { id: 'upcoming', label: `Upcoming (${poolData?.filter((x) => x.lot_status === 'UPCOMING' || x.lot_status === 'LIVE').length || 0})` },
+                  { id: 'sold', label: `Sold (${poolData?.filter((x) => x.lot_status === 'SOLD').length || 0})` },
+                  { id: 'unsold', label: `Unsold (${poolData?.filter((x) => x.lot_status === 'UNSOLD').length || 0})` },
+                ].map((t) => (
+                  <button
+                    key={t.id}
+                    onClick={() => setPoolTab(t.id)}
+                    className={`px-3 py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                      poolTab === t.id
+                        ? 'bg-emerald-500 text-zinc-950'
+                        : 'bg-zinc-900 text-zinc-400 hover:text-white'
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+              <input
+                type="text"
+                value={poolQuery}
+                onChange={(e) => setPoolQuery(e.target.value)}
+                placeholder="Search player or set..."
+                className="px-3 py-1.5 rounded-lg bg-zinc-950 border border-zinc-800 text-xs text-white focus:outline-none focus:border-emerald-500 w-48"
+              />
             </div>
-            <div className="flex-1 overflow-y-auto p-4 space-y-1.5">
+
+            {/* Set Filter Pills */}
+            <div className="px-4 py-2 border-b border-zinc-800 bg-zinc-950/70 flex items-center gap-1.5 overflow-x-auto">
+              <button
+                onClick={() => setPoolSetFilter('ALL')}
+                className={`shrink-0 px-2.5 py-1 rounded-full text-[10px] font-bold border cursor-pointer ${
+                  poolSetFilter === 'ALL'
+                    ? 'bg-white text-zinc-950 border-white'
+                    : 'bg-zinc-900 text-zinc-400 border-zinc-800 hover:text-white'
+                }`}
+              >
+                All Sets
+              </button>
+              {(room.sets || []).map((s) => {
+                const isLiveSet = room.current_set === s.key;
+                const active = poolSetFilter === s.key;
+                return (
+                  <button
+                    key={s.key}
+                    onClick={() => setPoolSetFilter(s.key)}
+                    className={`shrink-0 px-2.5 py-1 rounded-full text-[10px] font-bold border transition cursor-pointer ${
+                      active
+                        ? 'bg-emerald-500 text-zinc-950 border-emerald-400'
+                        : isLiveSet
+                        ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/50'
+                        : 'bg-zinc-900 text-zinc-400 border-zinc-800 hover:text-white'
+                    }`}
+                  >
+                    {s.short} {s.count ? `(${s.count})` : ''}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Players Grouped By Set */}
+            <div className="flex-1 overflow-y-auto p-4 space-y-4">
               {!poolData ? (
                 <div className="text-center py-10 text-zinc-500 text-sm">Loading players...</div>
-              ) : (
-                poolData
-                  .filter((p) => {
-                    if (poolTab === 'sold') return p.lot_status === 'SOLD';
-                    if (poolTab === 'unsold') return p.lot_status === 'UNSOLD';
-                    return true;
-                  })
-                  .map((p) => (
-                    <div
-                      key={p.id}
-                      className="flex items-center justify-between gap-3 px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800/80 text-xs"
-                    >
-                      <div className="min-w-0 flex items-center gap-2">
-                        <span className="text-[10px] font-mono text-zinc-500 w-7">#{p.queue_index + 1}</span>
-                        <span className="font-bold text-white truncate">{p.name}</span>
-                        <span className={`text-[10px] px-1.5 py-0.5 rounded border ${ROLE_BADGE_STYLES[getRoleFromSet(p.auction_set)]}`}>
-                          {SET_MAP[p.auction_set]?.short}
+              ) : (() => {
+                const q = poolQuery.trim().toLowerCase();
+                const filtered = poolData.filter((p) => {
+                  if (poolTab === 'sold' && p.lot_status !== 'SOLD') return false;
+                  if (poolTab === 'unsold' && p.lot_status !== 'UNSOLD') return false;
+                  if (poolTab === 'upcoming' && p.lot_status !== 'UPCOMING' && p.lot_status !== 'LIVE') return false;
+                  const sk = p.set_key || p.auction_set;
+                  if (poolSetFilter !== 'ALL' && sk !== poolSetFilter) return false;
+                  if (q && !p.name.toLowerCase().includes(q) && !(p.set_short || '').toLowerCase().includes(q)) return false;
+                  return true;
+                });
+                if (filtered.length === 0) {
+                  return <div className="text-center py-10 text-zinc-500 text-xs">No players match your filter.</div>;
+                }
+                // Group by set_key
+                const groups = new Map();
+                for (const p of filtered) {
+                  const sk = p.set_key || p.auction_set;
+                  if (!groups.has(sk)) groups.set(sk, []);
+                  groups.get(sk).push(p);
+                }
+                return Array.from(groups.entries()).map(([sk, items]) => {
+                  const sMeta = (room.sets || []).find((s) => s.key === sk);
+                  const soldCnt = items.filter((x) => x.lot_status === 'SOLD').length;
+                  const leftCnt = items.filter((x) => x.lot_status === 'UPCOMING' || x.lot_status === 'LIVE').length;
+                  return (
+                    <div key={sk} className="space-y-1.5">
+                      <div className="sticky top-0 z-10 flex items-center justify-between px-3 py-1.5 rounded-lg bg-zinc-800/95 backdrop-blur border border-zinc-700/80 text-[11px]">
+                        <span className="font-black text-white flex items-center gap-2">
+                          {room.current_set === sk && (
+                            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                          )}
+                          {sMeta?.label || items[0]?.set_short || sk}
+                        </span>
+                        <span className="text-zinc-300 font-semibold tabular-nums">
+                          {soldCnt} sold • {leftCnt} left • {items.length} shown
                         </span>
                       </div>
-                      <div className="shrink-0 flex items-center gap-2">
-                        <span className="text-zinc-500 tabular-nums">OVR {p.overall}</span>
-                        {p.lot_status === 'SOLD' ? (
-                          <span className="text-emerald-400 font-bold tabular-nums">
-                            {p.sold_to} • {formatMoney(p.sold_price)}
-                          </span>
-                        ) : p.lot_status === 'UNSOLD' ? (
-                          <span className="text-rose-400 font-semibold">UNSOLD</span>
-                        ) : p.lot_status === 'LIVE' ? (
-                          <span className="text-amber-300 font-bold">LIVE</span>
-                        ) : (
-                          <span className="text-zinc-500">{formatMoney(p.base_price)}</span>
-                        )}
+                      <div className="grid sm:grid-cols-2 gap-1.5">
+                        {items.map((p) => (
+                          <div
+                            key={p.id}
+                            className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800/80 text-xs"
+                          >
+                            <div className="min-w-0 flex items-center gap-2">
+                              <span className="font-bold text-white truncate">{p.name}</span>
+                              {p.nationality_type === 'OVERSEAS' && (
+                                <Plane className="w-3 h-3 text-sky-400 shrink-0" />
+                              )}
+                              {p.prev_team && (
+                                <span className="text-[9px] px-1 rounded bg-purple-500/20 text-purple-300 font-bold shrink-0">
+                                  {p.prev_team}
+                                </span>
+                              )}
+                            </div>
+                            <div className="shrink-0 flex items-center gap-2">
+                              <span className="text-[10px] text-zinc-500 tabular-nums">OVR {p.overall}</span>
+                              {p.lot_status === 'SOLD' ? (
+                                <span className="text-emerald-400 font-bold text-[11px] tabular-nums">
+                                  {p.sold_to} {formatMoney(p.sold_price)}
+                                </span>
+                              ) : p.lot_status === 'UNSOLD' ? (
+                                <span className="text-rose-400 font-semibold text-[10px]">UNSOLD</span>
+                              ) : p.lot_status === 'LIVE' ? (
+                                <span className="text-amber-300 font-black text-[10px]">LIVE</span>
+                              ) : (
+                                <span className="text-zinc-400 text-[10px] tabular-nums">{formatMoney(p.base_price)}</span>
+                              )}
+                            </div>
+                          </div>
+                        ))}
                       </div>
                     </div>
-                  ))
-              )}
+                  );
+                });
+              })()}
             </div>
           </div>
         </div>

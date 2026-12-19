@@ -21,7 +21,7 @@ import {
 import { TeamBadge } from './TeamBadge.jsx';
 import { BrandLogo } from './BrandLogo.jsx';
 
-export function TradeWindow({ room, user, onSnapshot }) {
+export function TradeWindow({ room, user, onSnapshot, onBackToSummary, onOpenTournament }) {
   const isHost = Number(room.creator_id) === Number(user.id);
   const myFranchise = room.franchises.find((f) => Number(f.director_user_id) === Number(user.id));
 
@@ -179,7 +179,7 @@ export function TradeWindow({ room, user, onSnapshot }) {
   const acceptedTrades = room.trades.filter((t) => t.status === 'ACCEPTED');
 
   return (
-    <div className="arena-bg min-h-screen flex flex-col">
+    <div className="arena-bg min-h-screen flex flex-col pb-24">
       {/* Sticky Header */}
       <header className="border-b border-zinc-800/80 bg-zinc-950/85 backdrop-blur sticky top-0 z-30">
         <div className="max-w-7xl mx-auto px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
@@ -193,10 +193,14 @@ export function TradeWindow({ room, user, onSnapshot }) {
             <div>
               <div className="flex items-center gap-2">
                 <h1 className="font-black text-white text-base sm:text-lg">
-                  Post-Auction Trade Window
+                  Franchise Trade Desk
                 </h1>
-                <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-500/40 text-amber-300">
-                  OPEN
+                <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 flex items-center gap-1">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                  ALWAYS OPEN
+                </span>
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-zinc-900 border border-zinc-700 text-zinc-300">
+                  S{room.season_no || 1}
                 </span>
               </div>
               <div className="text-[11px] text-zinc-400">
@@ -205,20 +209,35 @@ export function TradeWindow({ room, user, onSnapshot }) {
             </div>
           </div>
 
-          {isHost ? (
-            <button
-              onClick={handleCloseWindow}
-              disabled={busy}
-              className="px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:bg-zinc-700 text-zinc-950 text-xs font-black flex items-center gap-2 transition cursor-pointer shadow-lg shadow-emerald-500/20"
-            >
-              Close Trade Window &amp; Proceed to Tournament
-              <ArrowRight className="w-4 h-4" />
-            </button>
-          ) : (
-            <div className="text-xs text-zinc-400 px-3 py-1.5 rounded-xl bg-zinc-900 border border-zinc-800">
-              Waiting for Host (<strong className="text-white">{room.creator_name}</strong>) to close trade window
-            </div>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {onBackToSummary && (
+              <button
+                onClick={onBackToSummary}
+                className="px-3.5 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 text-xs font-bold cursor-pointer"
+              >
+                Back to Summary
+              </button>
+            )}
+            {room.status === 'TRADING' && isHost && (
+              <button
+                onClick={handleCloseWindow}
+                disabled={busy}
+                className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:bg-zinc-700 text-zinc-950 text-xs font-black flex items-center gap-1.5 transition cursor-pointer shadow-lg shadow-emerald-500/20"
+              >
+                Proceed to Tournament
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            )}
+            {room.status !== 'TRADING' && onOpenTournament && (
+              <button
+                onClick={onOpenTournament}
+                className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-xs font-black flex items-center gap-1.5 transition cursor-pointer"
+              >
+                Open Tournament
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Live Trade Ticker Banner */}

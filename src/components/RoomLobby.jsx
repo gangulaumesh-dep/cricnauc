@@ -173,8 +173,8 @@ export function RoomLobby({ room, user, onlineCount = 1, onSnapshot, onBack }) {
   return (
     <div className="arena-bg min-h-screen flex flex-col">
       {/* Sticky Lobby Header */}
-      <header className="border-b border-zinc-800/80 bg-zinc-950/80 backdrop-blur sticky top-0 z-20">
-        <div className="max-w-7xl mx-auto px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+      <header className="border-b border-zinc-800/80 bg-zinc-950/90 backdrop-blur sticky top-0 z-20">
+        <div className="max-w-7xl mx-auto px-4 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-3 min-w-0">
             <button
               onClick={onBack}

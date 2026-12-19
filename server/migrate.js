@@ -82,7 +82,21 @@ export async function runMigrations({ closePool = false } = {}) {
         SET director_name = u.director_name || '_' || u.id
         FROM dups
         WHERE u.id = dups.id AND dups.rn > 1;
+
+        -- Multi-Season, Retention & Real IPL RTM columns
+        ALTER TABLE auction_rooms ADD COLUMN IF NOT EXISTS season_no INTEGER NOT NULL DEFAULT 1;
+        ALTER TABLE auction_rooms ADD COLUMN IF NOT EXISTS season_type VARCHAR(16) NOT NULL DEFAULT 'MEGA';
+        ALTER TABLE auction_rooms ADD COLUMN IF NOT EXISTS rtm_counts JSONB NOT NULL DEFAULT '{}'::jsonb;
+        ALTER TABLE auction_rooms ADD COLUMN IF NOT EXISTS pending_rtm JSONB;
+        ALTER TABLE auction_rooms ADD COLUMN IF NOT EXISTS prev_owners JSONB NOT NULL DEFAULT '{}'::jsonb;
+        ALTER TABLE auction_rooms ADD COLUMN IF NOT EXISTS season_history JSONB NOT NULL DEFAULT '[]'::jsonb;
+        ALTER TABLE auction_rooms DROP CONSTRAINT IF EXISTS auction_rooms_status_check;
+        ALTER TABLE auction_rooms ADD CONSTRAINT auction_rooms_status_check CHECK (status IN ('LOBBY','RETENTION','LIVE','PAUSED','RTM','TRADING','COMPLETED'));
+        ALTER TABLE tournaments ADD COLUMN IF NOT EXISTS season_no INTEGER NOT NULL DEFAULT 1;
+        ALTER TABLE tournaments DROP CONSTRAINT IF EXISTS tournaments_room_id_key;
+        ALTER TABLE room_rosters ADD COLUMN IF NOT EXISTS retained_in_season INTEGER;
       END $$;
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_tournaments_room_season ON tournaments(room_id, season_no);
       CREATE UNIQUE INDEX IF NOT EXISTS idx_users_directors_email_uniq ON users_directors(LOWER(email)) WHERE email IS NOT NULL;
       CREATE UNIQUE INDEX IF NOT EXISTS idx_users_directors_name_uniq ON users_directors(LOWER(director_name));
       CREATE UNIQUE INDEX IF NOT EXISTS idx_users_directors_google_sub_uniq ON users_directors(google_sub) WHERE google_sub IS NOT NULL;

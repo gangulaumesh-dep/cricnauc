@@ -9,6 +9,9 @@ import { LiveAuctionRoom } from './components/LiveAuctionRoom.jsx';
 import { TradeWindow } from './components/TradeWindow.jsx';
 import { AuctionSummary } from './components/AuctionSummary.jsx';
 import { TournamentHub } from './components/TournamentHub.jsx';
+import { RetentionView } from './components/RetentionView.jsx';
+import { BottomDock } from './components/BottomDock.jsx';
+import { NextSeasonModal } from './components/NextSeasonModal.jsx';
 
 const STORAGE_KEY = 'rcg_director_user_v1';
 
@@ -19,10 +22,12 @@ export default function App() {
   const [error, setError] = useState('');
   const [room, setRoom] = useState(null);
   const [tournament, setTournament] = useState(null);
-  const [viewOverride, setViewOverride] = useState(null); // 'summary' | 'tournament' | null
+  const [viewOverride, setViewOverride] = useState(null); // 'summary' | 'trades' | 'tournament' | null
   const [onlineCount, setOnlineCount] = useState(1);
   const [hammerOverlay, setHammerOverlay] = useState(null);
   const [globalNotice, setGlobalNotice] = useState('');
+  const [showNextSeason, setShowNextSeason] = useState(false);
+  const [seasonBusy, setSeasonBusy] = useState(false);
   const hammerTimerRef = useRef(null);
 
   const initialUrlCode = new URLSearchParams(window.location.search).get('room') || '';
@@ -47,16 +52,22 @@ export default function App() {
     }
   }, []);
 
-  // Load tournament whenever room enters COMPLETED with an active tournament
+  // Load tournament whenever room enters COMPLETED with an active tournament for the current season
   useEffect(() => {
     if (!room?.room_code) {
       setTournament(null);
       return;
     }
-    if (room.tournament?.id && !tournament) {
+    const roomSeason = Number(room.season_no) || 1;
+    if (tournament && Number(tournament.season_no) !== roomSeason) {
+      setTournament(null);
+      if (viewOverride === 'tournament') setViewOverride(null);
+      return;
+    }
+    if (room.tournament?.id && Number(room.tournament.season_no) === roomSeason && (!tournament || Number(tournament.id) !== Number(room.tournament.id))) {
       api.getTournament(room.room_code).then((ov) => ov && setTournament(ov)).catch(() => {});
     }
-  }, [room?.room_code, room?.tournament?.id]);
+  }, [room?.room_code, room?.season_no, room?.tournament?.id, room?.tournament?.season_no]);
 
   // Socket.io live room sync
   useEffect(() => {
@@ -142,7 +153,12 @@ export default function App() {
   useEffect(() => {
     if (!room?.room_code || !user) return;
     const socket = getSocket();
-    const intervalMs = room.status === 'LIVE' ? 1200 : room.status === 'TRADING' || room.status === 'PAUSED' ? 2000 : 3200;
+    const intervalMs =
+      room.status === 'LIVE' || room.status === 'RTM'
+        ? 1200
+        : room.status === 'TRADING' || room.status === 'PAUSED' || room.status === 'RETENTION'
+        ? 2000
+        : 3200;
     const timer = setInterval(() => {
       if (socket.connected) return; // WebSocket already delivering live updates
       api
@@ -226,9 +242,63 @@ export default function App() {
     getSocket().emit('match:sync_state', { roomCode: room.room_code, matchId, state });
   };
 
+  const handlePrepareSeason = async (type) => {
+    if (!room?.room_code) return;
+    setSeasonBusy(true);
+    try {
+      const snap = await api.prepareSeason(room.room_code, type);
+      setRoom(snap);
+      setTournament(null);
+      setViewOverride(null);
+      setShowNextSeason(false);
+      setGlobalNotice(`Season ${snap.season_no} ${type} Auction Prep is open!`);
+      setTimeout(() => setGlobalNotice(''), 4000);
+    } catch (err) {
+      setGlobalNotice(`Error: ${err.message}`);
+      setTimeout(() => setGlobalNotice(''), 4000);
+    } finally {
+      setSeasonBusy(false);
+    }
+  };
+
+  const handleDockTournament = async () => {
+    if (!room) return;
+    if (tournament && Number(tournament.season_no) === Number(room.season_no || 1)) {
+      setViewOverride('tournament');
+      return;
+    }
+    // Jump straight to Summary mode launcher if tournament hasn't started for this season yet
+    setViewOverride('summary');
+    setTimeout(() => {
+      document.getElementById('tournament-launcher')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 80);
+  };
+
+  const isHost = room && Number(room.creator_id) === Number(user?.id);
+  const myFranchise = room?.franchises?.find((f) => Number(f.director_user_id) === Number(user?.id));
+  const pendingTradesCount = (room?.trades || []).filter(
+    (t) => t.status === 'PENDING' && (t.receiving_team === myFranchise?.team_code || isHost)
+  ).length;
+  const lastChampion =
+    tournament?.champion_team ||
+    (Array.isArray(room?.season_history) && room.season_history.length > 0
+      ? room.season_history[room.season_history.length - 1]?.champion_team
+      : null);
+
+  const nextSeasonModalNode = room ? (
+    <NextSeasonModal
+      open={showNextSeason}
+      seasonNo={room.season_no || 1}
+      lastChampion={lastChampion}
+      busy={seasonBusy}
+      onClose={() => setShowNextSeason(false)}
+      onSelectType={handlePrepareSeason}
+    />
+  ) : null;
+
   // Global notice pill
   const noticeNode = globalNotice ? (
-    <div className="fixed bottom-4 right-4 z-[60] px-4 py-2.5 rounded-xl bg-emerald-500 text-zinc-950 font-black text-xs shadow-2xl animate-slide-up">
+    <div className="fixed bottom-24 right-4 z-[60] px-4 py-2.5 rounded-xl bg-emerald-500 text-zinc-950 font-black text-xs shadow-2xl animate-slide-up">
       {globalNotice}
     </div>
   ) : null;
@@ -274,8 +344,8 @@ export default function App() {
     );
   }
 
-  // Live / Paused Auction Room
-  if (room.status === 'LIVE' || room.status === 'PAUSED') {
+  // Live / Paused / RTM Auction Room
+  if (room.status === 'LIVE' || room.status === 'PAUSED' || room.status === 'RTM') {
     return (
       <>
         <LiveAuctionRoom
@@ -291,17 +361,52 @@ export default function App() {
     );
   }
 
-  // Post-Auction Trade Window
-  if (room.status === 'TRADING') {
+  // Always-Open Trade Desk (accessible anytime during TRADING, RETENTION, COMPLETED, or Tournament!)
+  if (room.status === 'TRADING' || viewOverride === 'trades') {
     return (
       <>
-        <TradeWindow room={room} user={user} onSnapshot={setRoom} />
+        <TradeWindow
+          room={room}
+          user={user}
+          onSnapshot={setRoom}
+          onBackToSummary={room.status === 'TRADING' ? null : () => setViewOverride(room.status === 'RETENTION' ? null : 'summary')}
+          onOpenTournament={room.status === 'COMPLETED' ? handleDockTournament : null}
+        />
+        {room.status !== 'RETENTION' && (
+          <BottomDock
+            activeTab="trades"
+            pendingTradesCount={pendingTradesCount}
+            isHost={isHost}
+            seasonNo={room.season_no || 1}
+            onSelectSummary={() => setViewOverride('summary')}
+            onSelectTrades={() => setViewOverride('trades')}
+            onSelectTournament={handleDockTournament}
+            onOpenNextSeason={() => setShowNextSeason(true)}
+          />
+        )}
+        {nextSeasonModalNode}
         {noticeNode}
       </>
     );
   }
 
-  // Completed: Tournament Hub OR Auction Summary
+  // Season 2+ Mega (max 6 Retentions + RTM) / Mini (Keep or Release) Prep Screen
+  if (room.status === 'RETENTION') {
+    return (
+      <>
+        <RetentionView
+          room={room}
+          user={user}
+          onSnapshot={setRoom}
+          onOpenTrades={() => setViewOverride('trades')}
+          onBack={handleBackToHub}
+        />
+        {noticeNode}
+      </>
+    );
+  }
+
+  // Completed: Tournament Hub OR Auction Summary (with persistent BottomDock!)
   if (tournament && viewOverride !== 'summary') {
     return (
       <>
@@ -312,9 +417,22 @@ export default function App() {
           onSnapshot={setRoom}
           onTournamentUpdate={setTournament}
           onShowSummary={() => setViewOverride('summary')}
+          onOpenTrades={() => setViewOverride('trades')}
+          onOpenNextSeason={() => setShowNextSeason(true)}
           onBack={handleBackToHub}
           onSyncMatch={handleSyncMatch}
         />
+        <BottomDock
+          activeTab="tournament"
+          pendingTradesCount={pendingTradesCount}
+          isHost={isHost}
+          seasonNo={room.season_no || 1}
+          onSelectSummary={() => setViewOverride('summary')}
+          onSelectTrades={() => setViewOverride('trades')}
+          onSelectTournament={() => setViewOverride('tournament')}
+          onOpenNextSeason={() => setShowNextSeason(true)}
+        />
+        {nextSeasonModalNode}
         {noticeNode}
       </>
     );
@@ -324,12 +442,26 @@ export default function App() {
     <>
       <AuctionSummary
         room={room}
+        isHost={isHost}
         onTournamentLaunched={(ov) => {
           setTournament(ov);
           setViewOverride('tournament');
         }}
+        onOpenTrades={() => setViewOverride('trades')}
+        onOpenNextSeason={() => setShowNextSeason(true)}
         onBack={handleBackToHub}
       />
+      <BottomDock
+        activeTab="summary"
+        pendingTradesCount={pendingTradesCount}
+        isHost={isHost}
+        seasonNo={room.season_no || 1}
+        onSelectSummary={() => setViewOverride('summary')}
+        onSelectTrades={() => setViewOverride('trades')}
+        onSelectTournament={handleDockTournament}
+        onOpenNextSeason={() => setShowNextSeason(true)}
+      />
+      {nextSeasonModalNode}
       {noticeNode}
     </>
   );

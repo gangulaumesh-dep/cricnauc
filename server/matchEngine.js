@@ -153,13 +153,10 @@ export async function ensureAllSquadsValidForTournament(client, roomId) {
   const roomRes = await client.query(`SELECT max_overseas_xi FROM auction_rooms WHERE id = $1`, [roomId]);
   const maxOsXi = Number(roomRes.rows[0]?.max_overseas_xi || 4);
 
-  const emptyTeams = [];
+  // Auto-pick Playing XI strictly from each franchise's own squad (no min-teams or min-players blocker!)
   for (const t of teamsRes.rows) {
     const squad = squads.get(t.team_code) || [];
-    if (squad.length < 2) {
-      emptyTeams.push(`${t.team_code} (${squad.length})`);
-      continue;
-    }
+    if (squad.length === 0) continue;
     const xiCheck = await client.query(
       `SELECT COUNT(*)::int AS cnt FROM room_rosters WHERE room_id = $1 AND team_code = $2 AND is_in_playing_xi = TRUE`,
       [roomId, t.team_code]
@@ -169,11 +166,6 @@ export async function ensureAllSquadsValidForTournament(client, roomId) {
       const plan = autoPickTeamLineup(squad, maxOsXi);
       await saveTeamLineupTx(client, roomId, t.team_code, plan);
     }
-  }
-  if (emptyTeams.length > 0) {
-    throw new Error(
-      `Cannot start tournament yet — these franchises need at least 2 auctioned players: ${emptyTeams.join(', ')}. Complete more auction lots first (no random players are auto-added).`
-    );
   }
 }
 

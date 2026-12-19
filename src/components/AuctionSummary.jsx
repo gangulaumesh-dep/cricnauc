@@ -22,7 +22,7 @@ import {
 import { TeamBadge } from './TeamBadge.jsx';
 import { BrandLogo } from './BrandLogo.jsx';
 
-export function AuctionSummary({ room, onTournamentLaunched, onBack }) {
+export function AuctionSummary({ room, isHost = false, onTournamentLaunched, onOpenTrades, onOpenNextSeason, onBack }) {
   const [tab, setTab] = useState('squads');
   const [expanded, setExpanded] = useState(room.franchises[0]?.team_code || null);
   const [fullSeason, setFullSeason] = useState(true);
@@ -80,7 +80,7 @@ export function AuctionSummary({ room, onTournamentLaunched, onBack }) {
   };
 
   return (
-    <div className="arena-bg min-h-screen flex flex-col">
+    <div className="arena-bg min-h-screen flex flex-col pb-24">
       <header className="border-b border-zinc-800/80 bg-zinc-950/85 backdrop-blur sticky top-0 z-20">
         <div className="max-w-7xl mx-auto px-5 py-4 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-4 min-w-0">
@@ -88,8 +88,11 @@ export function AuctionSummary({ room, onTournamentLaunched, onBack }) {
               <BrandLogo size="sm" subtitle="" />
             </div>
             <div>
-            <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-400">
-              Auction Complete • Final Squads Locked
+            <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-emerald-400">
+              <span>Season {room.season_no || 1} • Auction Complete</span>
+              <span className="px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/35 text-amber-300 text-[9px] font-black">
+                TRADES ALWAYS OPEN
+              </span>
             </div>
             <h1 className="text-xl sm:text-2xl font-black text-white">{room.room_name}</h1>
             <div className="text-xs text-zinc-400 mt-0.5">
@@ -97,12 +100,30 @@ export function AuctionSummary({ room, onTournamentLaunched, onBack }) {
             </div>
           </div>
           </div>
-          <button
-            onClick={onBack}
-            className="px-3.5 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs font-semibold text-zinc-300 cursor-pointer"
-          >
-            Back to Hub
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {onOpenTrades && (
+              <button
+                onClick={onOpenTrades}
+                className="px-3.5 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-xs font-bold text-amber-300 flex items-center gap-1.5 cursor-pointer"
+              >
+                <Repeat2 className="w-3.5 h-3.5" /> Open Trades
+              </button>
+            )}
+            {isHost && onOpenNextSeason && (
+              <button
+                onClick={onOpenNextSeason}
+                className="px-3.5 py-2 rounded-xl bg-purple-500/15 hover:bg-purple-500/25 border border-purple-500/40 text-xs font-bold text-purple-300 cursor-pointer"
+              >
+                Season {(room.season_no || 1) + 1} (Mega/Mini)
+              </button>
+            )}
+            <button
+              onClick={onBack}
+              className="px-3.5 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs font-semibold text-zinc-300 cursor-pointer"
+            >
+              Back to Hub
+            </button>
+          </div>
         </div>
       </header>
 
@@ -113,8 +134,28 @@ export function AuctionSummary({ room, onTournamentLaunched, onBack }) {
           </div>
         )}
 
+        {/* Past Champions Hall */}
+        {Array.isArray(room.season_history) && room.season_history.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 bg-zinc-900/80 border border-amber-500/35 rounded-2xl px-4 py-3">
+            <span className="text-[11px] font-black uppercase tracking-wider text-amber-300 flex items-center gap-1.5 mr-2">
+              <Trophy className="w-3.5 h-3.5" /> Champions Hall
+            </span>
+            {room.season_history.map((h, i) => (
+              <span
+                key={i}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-zinc-950 border border-zinc-800 text-xs font-bold text-white"
+              >
+                <span className="text-amber-400">S{h.season_no}</span>
+                <TeamBadge code={h.champion_team} size="xs" />
+                <span>{h.champion_team}</span>
+                <span className="text-[9px] text-zinc-500">({h.type})</span>
+              </span>
+            ))}
+          </div>
+        )}
+
         {/* Tournament Mode Launcher */}
-        <section className="bg-gradient-to-br from-emerald-500/15 via-zinc-900 to-zinc-900 border border-emerald-500/35 rounded-2xl p-6 space-y-4 shadow-xl">
+        <section id="tournament-launcher" className="bg-gradient-to-br from-emerald-500/15 via-zinc-900 to-zinc-900 border border-emerald-500/35 rounded-2xl p-6 space-y-4 shadow-xl">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <div className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-emerald-400 mb-1">

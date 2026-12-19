@@ -20,6 +20,7 @@ import {
   ArrowLeft,
   Smartphone,
   Globe,
+  Repeat2,
 } from 'lucide-react';
 import { api } from '../lib/api.js';
 import {
@@ -32,7 +33,19 @@ import { TeamBadge } from './TeamBadge.jsx';
 import { MatchDirector } from './MatchDirector.jsx';
 import { BrandLogo } from './BrandLogo.jsx';
 
-export function TournamentHub({ room, user, tournament: initialTournament, onSnapshot, onTournamentUpdate, onShowSummary, onBack, onSyncMatch }) {
+export function TournamentHub({
+  room,
+  user,
+  tournament: initialTournament,
+  onSnapshot,
+  onTournamentUpdate,
+  onShowSummary,
+  onOpenTrades,
+  onOpenNextSeason,
+  onBack,
+  onSyncMatch,
+}) {
+  const isHost = Number(room.creator_id) === Number(user.id);
   const [tournament, setTournament] = useState(initialTournament);
   const [nav, setNav] = useState('home');
   const [activeMatch, setActiveMatch] = useState(null);
@@ -185,6 +198,40 @@ export function TournamentHub({ room, user, tournament: initialTournament, onSna
   };
 
   if (activeMatch) {
+    const hSq = room.franchises.find((f) => f.team_code === activeMatch.home_team)?.squad || [];
+    const aSq = room.franchises.find((f) => f.team_code === activeMatch.away_team)?.squad || [];
+    if (hSq.length < 2 || aSq.length < 2) {
+      return (
+        <div className="arena-bg min-h-screen flex items-center justify-center p-4">
+          <div className="bg-zinc-900 border border-amber-500/40 rounded-2xl max-w-md w-full p-6 text-center space-y-4 shadow-2xl">
+            <Trophy className="w-10 h-10 text-amber-400 mx-auto" />
+            <h2 className="text-lg font-black text-white">Walkover Match Available</h2>
+            <p className="text-xs text-zinc-400 leading-relaxed">
+              <strong className="text-white">{activeMatch.home_team}</strong> ({hSq.length} players) vs{' '}
+              <strong className="text-white">{activeMatch.away_team}</strong> ({aSq.length} players). Simulate to record the result / walkover automatically!
+            </p>
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                onClick={() => setActiveMatch(null)}
+                className="py-2.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-xs font-bold text-zinc-200 cursor-pointer"
+              >
+                Back
+              </button>
+              <button
+                onClick={async () => {
+                  await simMatch(activeMatch.id);
+                  setActiveMatch(null);
+                }}
+                disabled={busy}
+                className="py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-xs font-black cursor-pointer"
+              >
+                {busy ? 'Simulating...' : 'Record Result'}
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
     return (
       <MatchDirector
         room={room}
@@ -219,7 +266,7 @@ export function TournamentHub({ room, user, tournament: initialTournament, onSna
   ];
 
   return (
-    <div className="arena-bg min-h-screen flex flex-col lg:flex-row">
+    <div className="arena-bg min-h-screen flex flex-col lg:flex-row pb-24">
       {/* Persistent Sidebar */}
       <aside className="lg:w-60 lg:min-h-screen border-b lg:border-b-0 lg:border-r border-zinc-800 bg-zinc-950/90 flex flex-col shrink-0">
         <div className="p-4 border-b border-zinc-800 space-y-3">
@@ -258,6 +305,14 @@ export function TournamentHub({ room, user, tournament: initialTournament, onSna
         </nav>
 
         <div className="hidden lg:flex flex-col gap-1.5 p-3 border-t border-zinc-800">
+          {onOpenTrades && (
+            <button
+              onClick={onOpenTrades}
+              className="w-full py-2 px-3 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-xs font-bold text-amber-300 flex items-center gap-2 cursor-pointer"
+            >
+              <Repeat2 className="w-3.5 h-3.5" /> Open Trade Desk
+            </button>
+          )}
           <button
             onClick={onShowSummary}
             className="w-full py-2 px-3 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-xs font-semibold text-zinc-300 flex items-center gap-2 cursor-pointer"
@@ -278,6 +333,9 @@ export function TournamentHub({ room, user, tournament: initialTournament, onSna
         {/* Top Utility Bar */}
         <header className="border-b border-zinc-800 bg-zinc-950/75 backdrop-blur sticky top-0 z-20 px-5 py-3 flex flex-wrap items-center justify-between gap-3">
           <div className="text-xs font-bold text-zinc-400 flex items-center gap-2">
+            <span className="px-2 py-0.5 rounded-full bg-purple-500/20 border border-purple-500/40 text-purple-300 text-[10px] font-black">
+              SEASON {tournament.season_no || room.season_no || 1}
+            </span>
             <span className="px-2.5 py-1 rounded-lg bg-zinc-900 border border-zinc-800 text-white">
               {completedMatches.length}/{tournament.matches.length} Played
             </span>
@@ -318,22 +376,35 @@ export function TournamentHub({ room, user, tournament: initialTournament, onSna
           {error && <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs">{error}</div>}
           {toast && <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs">{toast}</div>}
 
-          {/* Champion Banner */}
+          {/* Champion Banner + Next Season (Mega / Mini Auction) Prompt */}
           {tournament.champion_team && (
-            <div className="bg-gradient-to-r from-amber-500/20 via-yellow-500/10 to-emerald-500/20 border border-amber-500/40 rounded-2xl p-6 flex flex-wrap items-center justify-between gap-4">
+            <div className="bg-gradient-to-r from-amber-500/20 via-yellow-500/10 to-purple-500/20 border border-amber-500/45 rounded-2xl p-6 flex flex-wrap items-center justify-between gap-4 shadow-xl">
               <div className="flex items-center gap-4">
                 <Trophy className="w-10 h-10 text-amber-400" />
                 <div>
-                  <div className="text-xs font-black uppercase tracking-wider text-amber-300">Season Champions</div>
+                  <div className="text-xs font-black uppercase tracking-wider text-amber-300">
+                    Season {tournament.season_no || room.season_no || 1} Champions
+                  </div>
                   <div className="text-2xl font-black text-white flex items-center gap-2 mt-0.5">
                     <TeamBadge code={tournament.champion_team} size="sm" />
                     {tournament.standings.find((s) => s.team_code === tournament.champion_team)?.name || tournament.champion_team}
                   </div>
                 </div>
               </div>
-              <span className="text-xs font-bold px-3 py-1.5 rounded-full bg-amber-500 text-zinc-950">
-                IPL TROPHY WINNER
-              </span>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span className="text-xs font-bold px-3 py-1.5 rounded-full bg-amber-500 text-zinc-950">
+                  IPL TROPHY WINNER
+                </span>
+                {isHost && onOpenNextSeason && (
+                  <button
+                    onClick={onOpenNextSeason}
+                    className="px-4 py-2 rounded-xl bg-purple-500 hover:bg-purple-400 text-white text-xs font-black flex items-center gap-1.5 shadow-lg shadow-purple-500/30 cursor-pointer"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    Start Season {(tournament.season_no || room.season_no || 1) + 1} (Mega / Mini)
+                  </button>
+                )}
+              </div>
             </div>
           )}
 

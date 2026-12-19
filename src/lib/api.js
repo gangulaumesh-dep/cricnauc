@@ -50,6 +50,11 @@ export const api = {
   reassignTeams: (code, from_team, to_team) =>
     request(`/rooms/${code}/admin/reassign`, { method: 'POST', body: { from_team, to_team } }),
   startAuction: (code) => request(`/rooms/${code}/start`, { method: 'POST' }),
+  prepareSeason: (code, type) => request(`/rooms/${code}/season/prepare`, { method: 'POST', body: { type } }),
+  saveRetentions: (code, team_code, retained_player_ids) =>
+    request(`/rooms/${code}/retentions`, { method: 'POST', body: { team_code, retained_player_ids } }),
+  respondRtm: (code, action, amount) =>
+    request(`/rooms/${code}/rtm/respond`, { method: 'POST', body: amount != null ? { action, amount } : { action } }),
   placeBid: (code, team_code) => request(`/rooms/${code}/bid`, { method: 'POST', body: { team_code } }),
   passLot: (code, team_code) => request(`/rooms/${code}/pass`, { method: 'POST', body: { team_code } }),
   pauseAuction: (code) => request(`/rooms/${code}/admin/pause`, { method: 'POST' }),

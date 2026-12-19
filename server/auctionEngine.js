@@ -73,12 +73,11 @@ export function buildAuctionOrder(players) {
     const arr = grouped.get(sMeta.key) || [];
     if (arr.length === 0) continue;
 
-    // Sort marquee stars first with slight variety
-    arr.sort((a, b) => {
-      const diff = overallRating(b) - overallRating(a);
-      if (Math.abs(diff) <= 3) return Math.random() - 0.5;
-      return diff;
-    });
+    // TRUE Fisher-Yates random shuffle within every role pool
+    for (let i = arr.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [arr[i], arr[j]] = [arr[j], arr[i]];
+    }
 
     // Divide every pool cleanly into compact sets of 10–20 players max
     const numChunks = Math.max(1, Math.ceil(arr.length / 20));
@@ -87,6 +86,11 @@ export function buildAuctionOrder(players) {
     for (let c = 0; c < numChunks; c++) {
       const slice = arr.slice(c * chunkSize, (c + 1) * chunkSize);
       if (slice.length === 0) continue;
+      // Extra shuffle inside each 10–20 player set so order is always unpredictable
+      for (let i = slice.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [slice[i], slice[j]] = [slice[j], slice[i]];
+      }
       const start = orderedIds.length;
       for (const p of slice) orderedIds.push(Number(p.id));
       const end = orderedIds.length - 1;
